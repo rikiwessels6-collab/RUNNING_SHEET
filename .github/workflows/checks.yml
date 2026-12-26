@@ -1,0 +1,19 @@
+# Runs the over-rate checks in tests/ on every pull request and on pushes to work branches.
+# Uses Node only; it never builds or uploads the app.
+name: Over-rate checks
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/overrate.test.mjs

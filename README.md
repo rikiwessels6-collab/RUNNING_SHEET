@@ -2,7 +2,7 @@
 
 An offline over-rate running sheet for the third umpire, wrapped as an iPad app. It handles WBBL|12 and BBL|16 matches; you choose the competition per match on the 1st Innings tab.
 
-Version: **v49 (27 Nov 2026)** – add or change the bowler for any over already started (match screen or Summary); Summary stoppages show min:sec only.
+Version: **v50 (26 Dec 2026)** – over-rate fixes: a stoppage that starts after the finish time has passed (or after the innings ended) no longer moves the finish time; an innings that ends all out or with the target reached is judged at the time it ended; the over-rate times always come from the Playing Conditions (the Settings boxes for them are gone).
 
 ## What's in the repo
 
@@ -23,6 +23,16 @@ Running Sheet.swiftpm/
 - **Swift Playgrounds (iPad or Mac):** download the repo as a ZIP (Code → Download ZIP), unzip it, and open `Running Sheet.swiftpm`.
 - **Xcode (Mac):** double-click `Running Sheet.swiftpm`. Choose your iPad as the destination and press Run.
 - **In a browser:** open `Running Sheet.swiftpm/Resources/running-sheet.html`. Everything works offline except the app-only features (automatic backups, PDF and email).
+
+## Checks of the over-rate sums
+
+`tests/` runs the sheet's own over-rate code in Node (no browser needed) through real match scenarios: late stoppages, all out, target reached, reduced innings and the Playing Conditions times. Run them with:
+
+```
+node --test tests/overrate.test.mjs
+```
+
+They also run on GitHub for every pull request (`.github/workflows/checks.yml`). They never start a TestFlight build.
 
 ## Automatic TestFlight uploads (GitHub Actions)
 
