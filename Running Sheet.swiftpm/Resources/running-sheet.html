@@ -617,14 +617,16 @@ const COMPS={
     lateNote:'BBL: 20 + 10 + 20 = 50 minutes inside the 175-minute window from the scheduled start (worked from Appendix J and the Appendix N example – confirm with the referee).',
     revSrc:'Rates from the 2026-27 BBL Playing Conditions (cl. 11.3.3, 13.7.2, Appendix J).'}
 };
-const BBL_DEF={perOver:240,brk:900,fullFinish:5040,redExtra:180,intRule:'ge21',cut5:'plain'};
+const BBL_DEF={intRule:'ge21',cut5:'plain'};   // the two BBL rulings that still await the referee – set in Settings
 const compKey=m=>{ m=m||M; return (m&&m.comp==='BBL')?'BBL':'WBBL'; };
 const CP=m=>COMPS[compKey(m)];
 const isBBL=m=>compKey(m)==='BBL';
-const csFor=k=>k==='BBL'?Object.assign({},BBL_DEF,(S&&S.settings&&S.settings.bbl)||{}):(S&&S.settings)||{perOver:225,brk:900,fullFinish:4725,redExtra:120};
+// Over-rate times always come from the Playing Conditions (COMPS), never from Settings, so editing Settings can't change past or finalised matches.
+const csFor=k=>{ const c=COMPS[k==='BBL'?'BBL':'WBBL'], r={perOver:c.per,brk:c.brk,fullFinish:c.full,redExtra:c.red};
+  if(k==='BBL'){ const b=(S&&S.settings&&S.settings.bbl)||{}; r.intRule=b.intRule==='gt21'?'gt21':'ge21'; r.cut5=b.cut5==='extra'?'extra':'plain'; } return r; };
 const CS=m=>csFor(compKey(m));
 const clx=c=>CP().clMap[c]||c;
-const defaultSettings = ()=>({ players:clone(DATA.players), playersBBL:clone(BBL_SQ), venues:clone(DATA.venues), autoNext:true, skin:'navy', chain:false, sound:false, big:false, lefty:false, runs:false, perOver:225, brk:900, fullFinish:4725, redExtra:120, bbl:clone(BBL_DEF), lastComp:'WBBL', focus:true, lastVenue:'' });
+const defaultSettings = ()=>({ players:clone(DATA.players), playersBBL:clone(BBL_SQ), venues:clone(DATA.venues), autoNext:true, skin:'navy', chain:false, sound:false, big:false, lefty:false, runs:false, bbl:clone(BBL_DEF), lastComp:'WBBL', focus:true, lastVenue:'' });
 const blankAllow = ()=>({reason:'',src:'',start:null,stop:null,min:null});
 const AR_PRE=[['TV hold','TV'],['Umpire review','Umpire Review'],['Wet ball','Drying Wet Ball'],['Batter delay','Batter Delay'],['Injury','Injury'],['Other','Other']];
 const arLbl=r=>{ const p=AR_PRE.find(x=>x[1]===r); return p?p[0]:r; };
@@ -663,47 +665,68 @@ function init(){
 
 /* ---------- calculations ---------- */
 const IN=i=>(M.inn[i]&&M.inn[i].N!=null)?M.inn[i].N:M.matchOvers;
+// The over (index) in which an innings ended early: marked "Target reached", or the over in which the 10th wicket fell. -1 if neither.
+function innEndAt(i){ const inn=M.inn[i], N=IN(i);
+  if(inn.endOver!=null&&inn.endOver>=1&&inn.endOver<=N) return inn.endOver-1;
+  let w=0; for(let k=0;k<N;k++){ inn.overs[k].balls.forEach(b=>{ if(b&&isWk(b)) w++; }); if(w>=10) return k; }
+  return -1; }
+// When the innings actually ended: the finish of the last over, or of the over in which it ended early. null while it's still going.
+function innEnd(i){ const e=innEndAt(i), f=M.inn[i].overs[e>=0?e:IN(i)-1].finish; return f==null?null:f; }
 function calcInn(i){
   const inn=M.inn[i], N=IN(i), per=inn.perOver||0, set=CS();
   const ov=inn.overs.slice(0,N), s1=ov[0].start;
   let wk=0, wkL3=0, wkEx=0; const wl=[];
   ov.forEach((o,k)=>{ let legal=0; o.balls.forEach(b=>{ if(!b) return; if(!isX(b)) legal++; if(isWk(b)){ wk++; wl.push({k,last:(k===N-1&&legal===6)}); } }); });
   wl.forEach((w,x)=>{ if(w.k>=N-3){ if(w.last||(wk>=10&&x===wl.length-1)) wkEx++; else wkL3++; } });
-  let aSec=0;
-  const aRows=inn.allow.map(a=>{ let s=0; if(a.min!=null) s=a.min*60; else if(a.start!=null&&a.stop!=null) s=Math.max(0,a.stop-a.start); aSec+=s; return s; });
-  const wkMan=inn.allow.reduce((t,a,r)=>t+(/^Wicket Falling/i.test(a.reason||'')?aRows[r]:0),0), wkA=inn.rWk?Math.max(0,Math.min(180,wkL3*45+wkMan)-wkMan):0, rdA=inn.rRed?(set.perOver||CP().per):0, dkA=0, tot=aSec+wkA+rdA+dkA;
   // GWL interruptions after the innings started push the over targets and finish time back
   const irows=((M.rev&&M.rev[i===0?'s1':'s2'])||[]).filter(r=>r.from!=null&&s1!=null&&r.from>=s1).map(r=>r.raw!=null?Object.assign({},r,{from:r.raw,fromR:r.from}):r);   // clocks use the actual second play stopped
   const susp=irows.find(r=>r.to==null)||null, ints=irows.filter(r=>r.to!=null).map(r=>({from:r.from,d:dur(r)})), intAll=ints.reduce((a,x)=>a+x.d,0);
   const intBefore=t=>ints.reduce((a,x)=>a+(t==null||x.from<t?x.d:0),0);
+  const s1k=s1!=null?s1:(i===1?secondStart():null);
+  const endK=innEndAt(i), endT=innEnd(i), ended=endK>=0&&endT!=null;
+  const base=s1k==null?null:s1k+(N===20?set.fullFinish:N*per+set.redExtra)+(inn.extra||0);
+  // Stoppage allowances. aRows = the stoppage's own length (shown as logged); aOut = it doesn't count towards the finish time because it
+  // started after the innings ended, or after the finish time had already passed (the in-game penalty already applied from then).
+  const aRows=inn.allow.map(a=>a.min!=null?a.min*60:(a.start!=null&&a.stop!=null?Math.max(0,a.stop-a.start):0));
+  const aAt=inn.allow.map(a=>a.start!=null?a.start:a.at!=null?a.at:a.auto==='drinks'?inn.drinksAt:null);
+  const aOut=inn.allow.map(()=>false);
+  const wkFor=man=>inn.rWk?Math.max(0,Math.min(180,wkL3*45+man)-man):0, isWkR=a=>/^Wicket Falling/i.test(a.reason||'');
+  const rdA=inn.rRed?(set.perOver||CP().per):0, dkA=0;
+  { const untimed=aRows.reduce((t,s,r)=>t+(aAt[r]==null?s:0),0), wk0=wkFor(aRows.reduce((t,s,r)=>t+(isWkR(inn.allow[r])?s:0),0));
+    let F=base==null?null:base+rdA+wk0+untimed;
+    aAt.map((t,r)=>({t,r})).filter(x=>x.t!=null).sort((a,b)=>a.t-b.t||a.r-b.r).forEach(({t,r})=>{
+      if((endT!=null&&t>=endT)||(F!=null&&t>F+intBefore(t))) aOut[r]=true; else if(F!=null) F+=aRows[r]; }); }
+  const aCnt=aRows.map((s,r)=>aOut[r]?0:s), aSec=aCnt.reduce((a,b)=>a+b,0);
+  const wkMan=inn.allow.reduce((t,a,r)=>t+(isWkR(a)?aCnt[r]:0),0), wkA=wkFor(wkMan), tot=aSec+wkA+rdA+dkA;
   let done=0; while(done<N && ov[done].finish!=null) done++;
   let cur=ov.findIndex(o=>o.finish==null); cur = cur<0 ? N+1 : cur+1;
+  if(ended){ done=endK+1; cur=N+1; }
   // which over each allowance belongs to: the first over that finished after it began (a delay between overs counts to the next one)
   let lastSt=0; ov.forEach((o,k)=>{ if(o.start!=null) lastSt=k; });
   const overAt=t=>{ if(t==null) return lastSt; const k=ov.findIndex(o=>o.finish==null||t<o.finish); return k<0?N-1:k; };
   const aOv=inn.allow.map(a=>overAt(a.start!=null?a.start:a.at!=null?a.at:a.auto==='drinks'?inn.drinksAt:null));
-  const alw=ov.map(()=>0); aRows.forEach((v,r)=>{ if(v) alw[aOv[r]]+=v; });
+  const alw=ov.map(()=>0); aCnt.forEach((v,r)=>{ if(v) alw[aOv[r]]+=v; });
   let nW=0, manW=0, wkPrev=0; const cumA=[]; let run=rdA;   // the reduced-innings over (cl. 12.8.2.6) applies from the first over
   for(let k=0;k<N;k++){ nW+=wl.filter(w=>w.k===k&&k>=N-3&&!(w.last||(wk>=10&&w===wl[wl.length-1]))).length;
-    inn.allow.forEach((a,r)=>{ if(aOv[r]===k&&/^Wicket Falling/i.test(a.reason||'')) manW+=aRows[r]; });
+    inn.allow.forEach((a,r)=>{ if(aOv[r]===k&&isWkR(a)) manW+=aCnt[r]; });
     const w=inn.rWk?Math.max(0,Math.min(180,nW*45+manW)-manW):0; alw[k]+=w-wkPrev; wkPrev=w; run+=alw[k]; cumA.push(run); }
   const rows=ov.map((o,k)=>{ const tgt=s1!=null?s1+(k+1)*per:null; const pm=(tgt!=null&&o.finish!=null)?tgt-o.finish:null; return {tgt,pm,alw:alw[k],cumA:cumA[k],pi:pm==null?null:pm+cumA[k]+intBefore(o.finish)}; });
   let last=-1; rows.forEach((r,k)=>{ if(r.pm!=null) last=k; });
-  const s1k=s1!=null?s1:(i===1?secondStart():null);
   const lastEnd=s1k!=null?s1k+N*per:null;
-  const keys = s1k==null?null:{ sched:lastEnd, finish:s1k+(N===20?set.fullFinish:N*per+set.redExtra)+tot+intAll+(inn.extra||0), actual:ov[N-1].finish };
+  const keys = s1k==null?null:{ sched:lastEnd, finish:base+tot+intAll, actual:endT };
   const cnt={};
   const bw=ov.map((o,k)=>{ const nm=norm(o.bowler); if(!nm) return null; cnt[nm]=(cnt[nm]||0)+1;
     return {n:cnt[nm], consec:k>0&&norm(ov[k-1].bowler)===nm, over4:cnt[nm]>4}; });
   let cumR=0, cumW=0, anyBall=false; const sc=ov.map(o=>{ let r=0,w=0; o.balls.forEach(b=>{ if(!b) return; anyBall=true; r+=ballRuns(b); if(isWk(b)) w++; }); cumR+=r; cumW+=w; return {r,cum:cumR,cw:cumW,any:o.balls.some(Boolean)}; });
   const R=cumR+(+inn.adj||0);
-  return {N,aOv,s1,s1k,wk,wkL3,wkEx,dkA,aRows,aSec,wkA,rdA,tot,done,cur,rows,last,lastEnd,keys,bw,intAll,ints,susp,sc,R,anyBall};
+  return {N,aOv,s1,s1k,wk,wkL3,wkEx,dkA,aRows,aOut,aSec,wkA,rdA,tot,done,cur,ended,endK,rows,last,lastEnd,keys,bw,intAll,ints,susp,sc,R,anyBall};
 }
 /* ---------- DLS (port of DLS 5.0 Standard Edition maths) ---------- */
 const blankDL=()=>({n1:null,n2:null,pen:null,min:null,s1:[],s2:[]});
 function innPos(i){ const c=CC[i], inn=M.inn[i];
-  let balls=c.done*6; if(c.cur<=c.N){ const o=inn.overs[c.cur-1]; if(o.start!=null) balls+=Math.min(6,o.balls.filter(b=>b&&!isX(b)).length); }
-  return {ob:Math.floor(balls/6)+(balls%6?'.'+(balls%6):''), wk:c.wk, started:inn.overs[0].start!=null, complete:c.done>=c.N||c.wk>=10}; }
+  const legal=o=>Math.min(6,o.balls.filter(b=>b&&!isX(b)).length);
+  let balls=c.done*6; if(c.ended) balls=(c.done-1)*6+legal(inn.overs[c.done-1]); else if(c.cur<=c.N){ const o=inn.overs[c.cur-1]; if(o.start!=null) balls+=legal(o); }
+  return {ob:Math.floor(balls/6)+(balls%6?'.'+(balls%6):''), wk:c.wk, started:inn.overs[0].start!=null, complete:c.done>=c.N||c.wk>=10||c.ended}; }
 const minOv=(d,n1)=>d.min!=null?d.min:(n1<=20?5:20);
 const OB_RE=/^\d{1,2}(\.[0-5])?$/;
 function obOK(v){ return v===''||v==null||OB_RE.test(String(v).trim()); }
@@ -741,7 +764,7 @@ function dlsState(){
   if(r&&!r.err&&OB_RE.test(ovs)&&wk>=0&&wk<=9){ rem=r.t2Avail-DLS.odbTodec(+ovs); if(rem>=-1e-9){ rem=Math.max(0,rem); par={next:r.parAt(rem,wk)}; } }
   return {ov:ovs,wk,par,r,rem,auto:ovs===auto};
 }
-function secondStart(){ const c=CC[0]; const f=M.inn[0].overs[IN(0)-1].finish; return f!=null?f+M.brk:null; }
+function secondStart(){ const f=innEnd(0); return f!=null?f+M.brk:null; }
 
 /* ---------- render pieces ---------- */
 const opts=(list,sel,blank)=>(blank?'<option value="">—</option>':'')+list.map(x=>`<option${x===sel?' selected':''}>${esc(x)}</option>`).join('');
@@ -1260,6 +1283,7 @@ function sumData(){
   return out;
 }
 const T=v=>v==null?'–':fmtHMS(v);
+const OUT_WHY='started after the finish time had passed or the innings had ended';
 /* ---------- App bridge (Swift Playgrounds wrapper) + CA over-rate report ---------- */
 const APP=()=>!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.rs);
 function appPost(m){ try{ window.webkit.messageHandlers.rs.postMessage(m); return true; }catch(e){ return false; } }
@@ -1272,13 +1296,14 @@ function caReportHTML(){
   const bl=b=>b==='.'?'.':ballLbl(b);
   const score=i=>{ const c=CC[i]; const r=i===0?(M.dlsS1!=null?M.dlsS1:(RUNS&&c.anyBall?c.R:null)):(M.s2Runs!=null?M.s2Runs:(RUNS&&c.anyBall?c.R:null)); return r==null?null:`${tFull(otherTeam(M.inn[i].bowling)||'')} ${r}/${c.wk} (${innPos(i).ob} ov)`; };
   const verdict=d=>{ const k=d.k; if(!k||k.actual==null) return 'Innings not completed.'; const df=k.finish-k.actual;
-    return df>=0?`${d.c.done} overs completed at ${T(k.actual)}, <b>${fmtD(df)} inside</b> the finish time of ${T(k.finish)} (allowances ${fmtD(d.c.tot)}). In-game over-rate penalty not applied.`
-      :`${d.c.done} overs completed at ${T(k.actual)}, <b class="neg">${fmtD(-df)} past</b> the finish time of ${T(k.finish)} (allowances ${fmtD(d.c.tot)}). In-game over-rate penalty applied from the next delivery after ${T(k.finish)} (cl. 12.7.3).`; };
+    const how=d.c.ended?`${d.c.wk>=10?'All out':'Target reached'} in ${innPos(d.i).ob} overs at ${T(k.actual)}`:`${d.c.done} overs completed at ${T(k.actual)}`;
+    return df>=0?`${how}, <b>${fmtD(df)} inside</b> the finish time of ${T(k.finish)} (allowances ${fmtD(d.c.tot)}). In-game over-rate penalty not applied.`
+      :`${how}, <b class="neg">${fmtD(-df)} past</b> the finish time of ${T(k.finish)} (allowances ${fmtD(d.c.tot)}). In-game over-rate penalty applied from the next delivery after ${T(k.finish)} (cl. 12.7.3).`; };
   const gwl=i=>((M.rev&&M.rev[i===0?'s1':'s2'])||[]).filter(r=>r.from!=null);
   const extras=[]; D.forEach(d=>{ if(gwl(d.i).length) extras.push('GWL stoppages'); if(d.inn.leaving.some(l=>l.name||l.off!=null)) extras.push('players off the field'); if((d.inn.pens||[]).length) extras.push('penalties and warnings'); });
   const inn=d=>{ const {inn,c,k}=d;
     const rows=inn.overs.slice(0,d.N).map((o,k2)=>{ const pi=c.rows[k2].pi; return `<tr><td>${k2+1}</td><td class=l>${e(o.bowler?o.bowler.charAt(0)+o.bowler.slice(1).toLowerCase():'')}</td><td>${T(o.start)}</td><td>${T(o.finish)}</td><td>${o.start!=null&&o.finish!=null?fmtD(o.finish-o.start):''}</td><td>${T(c.rows[k2].tgt)}</td><td class="${pi!=null&&pi<0?'neg':'pos'}">${pi==null?'':fmtSigned(pi)}</td><td>${e(o.capt)}</td><td class="l bb">${e(o.balls.filter(Boolean).map(bl).join(' '))}</td><td class=l>${e(o.comment)}</td></tr>`; }).join('');
-    const al=inn.allow.map((a,r)=>({a,s:c.aRows[r]})).filter(x=>x.a.reason||x.a.start!=null||x.a.min!=null).map(x=>`<tr><td class=l>${e(x.a.reason)}</td><td>${e(x.a.src)}</td><td>${T(x.a.start)}</td><td>${T(x.a.stop)}</td><td>${(x.s/60).toFixed(2)}</td></tr>`).join('')
+    const al=inn.allow.map((a,r)=>({a,s:c.aRows[r],out:c.aOut[r]})).filter(x=>x.a.reason||x.a.start!=null||x.a.min!=null).map(x=>`<tr><td class=l>${e(x.a.reason)}${x.out?' <i>(not counted – '+OUT_WHY+')</i>':''}</td><td>${e(x.a.src)}</td><td>${T(x.a.start)}</td><td>${T(x.a.stop)}</td><td>${x.out?'0.00':(x.s/60).toFixed(2)}</td></tr>`).join('')
       +(c.wkA?`<tr><td class=l>Wickets in last 3 overs (${c.wkL3} counted${c.wkEx?', '+c.wkEx+' excluded':''})</td><td></td><td></td><td></td><td>${(c.wkA/60).toFixed(2)}</td></tr>`:'')
       +(c.rdA?`<tr><td class=l>Reduced overs – 1 over allowance</td><td></td><td></td><td></td><td>${(c.rdA/60).toFixed(2)}</td></tr>`:'');
     const told=(inn.capTold||[]).map(t=>`<li>End of over ${t.over} · <b>${e(t.status)}</b> · ${T(t.time)}</li>`).join('')||'<li>None recorded</li>';
@@ -1357,7 +1382,7 @@ function caMailParts(){ const D=sumData(), fx=curFx(), no=fx&&fx.no;
 const splitMails=v=>String(v||'').split(/[;,\s]+/).map(x=>x.trim()).filter(x=>/@/.test(x));
 function caMail(){ if(M.practice){ toast('Practice match – nothing to send to CA'); return; } const p=caMailParts(); appPost({type:'pdfmail',name:caReportName(),html:caReportHTML(),to:splitMails(S.settings.caTo),cc:splitMails(S.settings.caCc),subject:p.subject,body:p.body}); toast('Making the PDF…'); }
 /* ---------- Foolproofing: undo toast, long-over alert, timer check, version, battery, export, practice ---------- */
-const SHEET_VER='v49 · 27 Nov 2026';
+const SHEET_VER='v50 · 26 Dec 2026';
 function offerUndo(){ const t=$('#toast'); if(!UNDO.length) return;
   if(!t.classList.contains('on')||t.querySelector('.tundo')){ toast('Recorded'); }
   t.insertAdjacentHTML('beforeend',' <button type="button" class="tundo" data-act="undo">↶ Undo</button>'); t.classList.add('hasbtn');
@@ -1418,11 +1443,11 @@ function sumView(){
     h+=`<div class="scroll"><table class="sumov"><thead><tr><th>Ov</th>${cB?'<th class="l">Bowler</th>':''}<th>Start</th><th>Finish</th><th>Allowances<br><small>this over</small></th><th>Target end<br><small>incl. allowances</small></th><th>Ahead / behind</th>${cC?'<th>Capt told</th>':''}${cBa?'<th class="l">Balls</th>':''}${cR?'<th>Runs</th><th>Score</th>':''}<th class="l">Match events</th>${cM?'<th class="l">Comments</th>':''}</tr></thead><tbody>
       ${bowled.map(({o,j})=>{ const r=c.rows[j], pi=r.pi, tg=(o.finish!=null&&pi!=null)?o.finish+pi:(r.tgt!=null?r.tgt+c.tot+c.intAll:null);
         return `<tr${o.finish==null?' class="runrow"':''}><td>${j+1}</td>${cB?`<td class="l">${M.locked||!inn.bowling?esc(o.bowler):`<button type="button" class="bwcell${o.bowler?'':' miss'}" data-act="bw-edit" data-a="${d.i}" data-b="${j+1}">${o.bowler?esc(o.bowler):'+ Add'}</button>`}</td>`:''}<td>${T(o.start)}</td><td>${o.finish==null?'<i>running</i>':T(o.finish)}</td><td>${r.alw?(r.alw<0?'−':'+')+fmtD(Math.abs(r.alw)):'–'}</td><td>${T(tg)}</td><td class="${pi==null?'':pi>=0?'pos':'neg'}"><b>${pi==null?'':fmtSigned(pi)}</b></td>${cC?`<td>${esc(o.capt)}</td>`:''}${cBa?`<td class="l">${o.balls.filter(Boolean).join(' ')}</td>`:''}${cR?`<td>${c.sc[j].any?c.sc[j].r:''}</td><td>${c.sc[j].any?c.sc[j].cum+(+inn.adj||0)+'/'+c.sc[j].cw:''}</td>`:''}<td class="l ev">${EV[j].map(esc).join('<br>')}</td>${cM?`<td class="l">${esc(o.comment)}</td>`:''}</tr>`; }).join('')}</tbody></table></div>
-      ${bowled.length<N?`<p class="ovnote">${bowled.length===N-1?'Over '+N+' not bowled yet':'Overs '+(bowled.length+1)+'–'+N+' not bowled yet'}.</p>`:''}`;
-    const al=inn.allow.map((a,r)=>({a,s:c.aRows[r]})).filter(x=>x.a.reason||x.a.start!=null||x.a.min!=null);
+      ${c.ended?`<p class="ovnote">Innings over: ${c.wk>=10?'all out':'target reached'} in ${innPos(d.i).ob} overs.</p>`:bowled.length<N?`<p class="ovnote">${bowled.length===N-1?'Over '+N+' not bowled yet':'Overs '+(bowled.length+1)+'–'+N+' not bowled yet'}.</p>`:''}`;
+    const al=inn.allow.map((a,r)=>({a,s:c.aRows[r],out:c.aOut[r]})).filter(x=>x.a.reason||x.a.start!=null||x.a.min!=null);
     h+=`<h3 style="margin-top:16px">Stoppages and allowances <small class="note">total ${fmtD(c.tot)}</small></h3>`;
     if(al.length||c.wkA||c.rdA) h+=`<div class="scroll"><table class="sumov"><thead><tr><th class="l">Reason</th><th>Src</th><th>Start</th><th>Stop</th><th>Time</th></tr></thead><tbody>
-      ${al.map(x=>`<tr><td class="l">${esc(x.a.reason?arLbl(x.a.reason):'—')}</td><td>${esc(x.a.src)}</td><td>${T(x.a.start)}</td><td>${T(x.a.stop)}</td><td>${fmtD(x.s)}</td></tr>`).join('')}
+      ${al.map(x=>`<tr><td class="l">${esc(x.a.reason?arLbl(x.a.reason):'—')}${x.out?` <small class="neg">not counted – ${OUT_WHY}</small>`:''}</td><td>${esc(x.a.src)}</td><td>${T(x.a.start)}</td><td>${T(x.a.stop)}</td><td>${x.out?'<s>'+fmtD(x.s)+'</s>':fmtD(x.s)}</td></tr>`).join('')}
       ${c.wkA?`<tr><td class="l">Wickets in last 3 overs (${c.wkL3} counted${c.wkEx?', '+c.wkEx+' excluded':''})</td><td></td><td></td><td></td><td>${fmtD(c.wkA)}</td></tr>`:''}
       ${c.rdA?`<tr><td class="l">Reduced overs – 1 over allowance</td><td></td><td></td><td></td><td>${fmtD(c.rdA)}</td></tr>`:''}
       <tr class="tot"><td class="l"><b>Total</b></td><td></td><td></td><td></td><td><b>${fmtD(c.tot)}</b></td></tr></tbody></table></div>`;
@@ -1445,7 +1470,7 @@ function summaryText(){
   const L=[`${CP().name} over-rate summary: ${M.teamA||'Team A'} v ${M.teamB||'Team B'}, ${M.date}${M.venue?', '+M.venue:''} (${M.matchOvers} overs)`]; if(M.umps) L.push(umpLine(M));
   sumData().forEach(d=>{ const {inn,c,k}=d;
     L.push('',`INNINGS ${d.i+1} – bowling: ${inn.bowling||'—'}`,`Start ${T(c.s1)} | allowances ${fmtD(c.tot)} | finish time ${k?T(k.finish):'–'} | last over finished ${k?T(k.actual):'–'} | ${d.result} | wickets ${c.wk}`);
-    inn.allow.forEach((a,r)=>{ if(a.reason||a.start!=null||a.min!=null) L.push(`  Allowance: ${a.reason||'?'}${a.src?' ('+a.src+')':''} ${T(a.start)}–${T(a.stop)} = ${fmtD(c.aRows[r])}`); });
+    inn.allow.forEach((a,r)=>{ if(a.reason||a.start!=null||a.min!=null) L.push(`  Allowance: ${a.reason||'?'}${a.src?' ('+a.src+')':''} ${T(a.start)}–${T(a.stop)} = ${fmtD(c.aRows[r])}${c.aOut[r]?' (not counted)':''}`); });
     if(c.wkA) L.push(`  Wickets in last 3 overs: ${c.wkL3} counted = ${fmtD(c.wkA)}`);
     if(c.rdA) L.push('  Reduced overs: 1 over allowance = '+fmtD(c.rdA));
     (M.subs||[]).filter(s=>s.inn===d.i).forEach(s=>L.push(`  Substitution (${s.team}): ${s.on} for ${s.off} – ${SUBK[s.kind]}, over ${s.over}, ${T(s.time)}`));
@@ -1463,17 +1488,12 @@ function summaryText(){
 function settingsView(){
   const st=S.settings;
   return `<section class="card verline"><b>Running Sheet · WBBL &amp; BBL</b> · ${SHEET_VER}${APP()?' · iPad app':''}</section><section class="card"><h3>Behaviour</h3><div class="grid">
-    ${(()=>{ const pf=isBBL()?'s.bbl.':'s.', cs=CS(), nm=CP().name; return `
-    <label>${nm} target per over (m:ss)<input data-p="${pf}perOver" data-k="dur" value="${fmtD(cs.perOver)}"></label>
-    <label>${nm} innings break (m:ss)<input data-p="${pf}brk" data-k="dur" value="${fmtD(cs.brk)}"></label>
-    <label>Innings break this match (m:ss)<input data-p="m.brk" data-k="dur" value="${fmtD(M.brk)}"></label>
-    <label>${nm} finish time, 20 overs (m:ss)<input data-p="${pf}fullFinish" data-k="dur" value="${fmtD(cs.fullFinish)}"></label>
-    <label>${nm} extra for reduced innings (m:ss)<input data-p="${pf}redExtra" data-k="dur" value="${fmtD(cs.redExtra)}"></label>`; })()}</div>
+    <label>Innings break this match (m:ss)<input data-p="m.brk" data-k="dur" value="${fmtD(M.brk)}"></label></div>
     ${isBBL()?`<div class="grid" style="margin-top:12px">
     <label>BBL interval cut to 10 min (cl. 11.3.3)<select data-p="s.bbl.intRule" data-k="sel"><option value="ge21"${(st.bbl||{}).intRule!=='gt21'?' selected':''}>When 21 or more minutes are lost</option><option value="gt21"${(st.bbl||{}).intRule==='gt21'?' selected':''}>Only when more than 21 minutes are lost</option></select></label>
     <label>BBL latest start for a 5-over match<select data-p="s.bbl.cut5" data-k="sel"><option value="plain"${(st.bbl||{}).cut5!=='extra'?' selected':''}>Scheduled finish minus 50 min</option><option value="extra"${(st.bbl||{}).cut5==='extra'?' selected':''}>Minus 42 min (one extra over per team, 13.7.2.1.3)</option></select></label></div>
     <p class="note">Set these to the referee’s ruling. They change the Reduced overs tool straight away.</p>`:''}
-    <p class="note">These are the ${CP().label} times – the open match is ${CP().label}. Switch a match between WBBL and BBL under Competition on the 1st Innings tab.</p>
+    <p class="note">Over-rate times come from the ${CP().label} Playing Conditions (the open match is ${CP().label}): ${fmtD(CS().perOver)} per over, finish time ${fmtD(CS().fullFinish)} for 20 overs, reduced innings overs × ${fmtD(CS().perOver)} + ${fmtD(CS().redExtra)}, innings break ${fmtD(CS().brk)}. Switch a match between WBBL and BBL under Competition on the 1st Innings tab.</p>
     <p style="margin-top:12px"><label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;font-size:14px;color:var(--ink)"><input type="checkbox" style="width:auto;min-height:0" data-p="s.teamCol" data-k="chk"${st.teamCol!==false?' checked':''}> Use the bowling team's colours for the header and buttons</label></p>
     <p style="margin-top:12px;display:flex;flex-wrap:wrap;gap:18px">
       <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;font-size:14px;color:var(--ink)"><input type="checkbox" style="width:auto;min-height:0" data-p="s.runs" data-k="chk"${st.runs!==false?' checked':''}> Score every ball (runs). Off = Dot / Wicket / Wide / No ball only and type the score in yourself</label>
@@ -1544,7 +1564,7 @@ function overEvents(i,c){ const inn=M.inn[i], ev=c.rows.map(()=>[]), add=(n,t)=>
   (inn.revs||[]).forEach(r=>add(r.over,`Review${r.ball?' (ball '+r.ball+')':''}: ${r.team} – ${RV_OUT[r.out]}`));
   (inn.appeals||[]).forEach(a=>add(a.over,`Appeal (ball ${a.ball})${a.how?' '+a.how:''}${a.dec?' – '+a.dec:''}${a.ump?' – '+a.ump:''}`));
   (inn.pens||[]).forEach(r=>add(r.over,`${r.kind==='warn'?'Warning':r.kind==='pen'?'5 penalty runs':'Penalty'}: ${r.t}`));
-  inn.allow.forEach((a,r)=>{ if(a.reason||a.start!=null||a.min!=null) add(c.aOv[r]+1,`${a.reason?arLbl(a.reason):'Stoppage'} ${fmtD(c.aRows[r])}`); });
+  inn.allow.forEach((a,r)=>{ if(a.reason||a.start!=null||a.min!=null) add(c.aOv[r]+1,`${a.reason?arLbl(a.reason):'Stoppage'} ${fmtD(c.aRows[r])}${c.aOut[r]?' (not counted)':''}`); });
   (inn.capTold||[]).forEach(t=>add(t.over,'Captains told: '+t.status));
   (M.subs||[]).filter(x=>x.inn===i).forEach(x=>add(x.over,`Sub: ${x.on} for ${x.off}`));
   inn.leaving.forEach(l=>{ if(l.name&&l.over) add(parseInt(l.over,10),'Off field: '+l.name); });
@@ -1802,7 +1822,7 @@ function liveHTML(i){
     status=`<div class="status ${ko===0?'ontime':d>0?'ahead':'behind'}"><small>Scoreboard</small><b>${olab}</b><small>${osc?osc+' · ':''}${st==='ontime'?'on time':fmtD(a)+(d>0?' ahead':' behind')} at end of over ${c.last+1}</small></div>`;
     if(!done){ const lt=(inn.capTold||[]).slice(-1)[0]; captBtn=(lt&&lt.over===c.last+1)?`<span class="chip good capok">Captains told ✓ ${esc(lt.status)} · ${fmtHM(lt.time)}</span>`:`<button class="sm2 capbtn" data-act="cap-told" data-a="${i}" data-b="${esc(olab)}">Captains told: ${olab}</button>`; } }
   let act, ready=false, legal=0;
-  if(done) act=`<div class="meta"><b style="font-size:18px">Innings complete</b><small>${N} overs recorded</small></div><button class="big" data-act="goto-tab" data-b="${i===0?'i1':'sum'}">${i===0?'Go to 2nd innings →':'View summary →'}</button>`;
+  if(done) act=`<div class="meta"><b style="font-size:18px">Innings complete</b><small>${c.ended?(c.wk>=10?'All out':'Target reached')+' · '+innPos(i).ob+' overs':N+' overs recorded'}</small></div><button class="big" data-act="goto-tab" data-b="${i===0?'i1':'sum'}">${i===0?'Go to 2nd innings →':'View summary →'}</button>`+(inn.endOver!=null&&!M.locked?`<button class="sm2" data-act="inn-reopen" data-a="${i}">Undo target reached</button>`:'');
   else {
     legal=o.balls.filter(b=>b&&!isX(b)).length; ready=legal>=6;
     if(o.start==null){
@@ -1816,9 +1836,11 @@ function liveHTML(i){
         ?`<div class="stat"><small>Over ${n} running</small><b id="elapsed" data-start="${o.start}" data-dk="${inn.drinksAt||''}" data-ps="${c.susp?c.susp.from:''}" data-sub="${c.ints.filter(x=>x.from>=o.start).reduce((a,x)=>a+x.d,0)+inn.allow.filter(a=>a.auto!=='drinks'&&a.start!=null&&a.stop!=null&&a.start>=o.start).reduce((t,a)=>t+Math.max(0,a.stop-a.start),0)}" data-as="${run&&run.start>=o.start?run.start:''}">–</b></div><button class="sm2" data-act="over-end" data-a="${i}" title="Stamp the end of this over without starting the next one">■ End over</button><button class="sm2" data-act="over-done" data-a="${i}" title="Finish this over now and start the next">Next over ▶</button>`
         :`<button class="big end${ready?' ready':''}" data-act="over-end" data-a="${i}">■ STOP over ${n}</button>`+(n<N?`<button class="big alt" data-act="over-done" data-a="${i}">■▶ Stop + start over ${n+1}</button>`:`<button class="big alt" data-act="over-done" data-a="${i}">■ Stop · innings complete</button>`)+`<div class="stat"><small>Over ${n} running</small><b id="elapsed" data-start="${o.start}" data-dk="${inn.drinksAt||''}" data-ps="${c.susp?c.susp.from:''}" data-sub="${c.ints.filter(x=>x.from>=o.start).reduce((a,x)=>a+x.d,0)+inn.allow.filter(a=>a.auto!=='drinks'&&a.start!=null&&a.stop!=null&&a.start>=o.start).reduce((t,a)=>t+Math.max(0,a.stop-a.start),0)}" data-as="${run&&run.start>=o.start?run.start:''}">–</b></div>`);
     }
+    // chase finished early: end the innings after the last over that was stamped (end that over first)
+    if(i===1&&n>1&&inn.overs[n-2].finish!=null&&!o.balls.some(Boolean)&&!M.locked) act+=`<button class="sm2" data-act="inn-end" data-a="1" data-b="${n-1}" title="Use when the target was reached in over ${n-1}">Target reached · end innings after over ${n-1}</button>`;
   }
   const clk=(!done&&c.rows[n-1]&&c.rows[n-1].tgt!=null)?`<div class="stat clock"><small>Over ${n} target ${fmtHMS(c.rows[n-1].tgt+c.tot+c.intAll)}</small><b id="cd3" data-target="${c.rows[n-1].tgt+c.tot+c.intAll}" data-as="${run?run.start:''}" data-dk="${inn.drinksAt||''}" data-ps="${c.susp?c.susp.from:''}">–</b></div>`:'';
-  const fin=(!done&&inn.overs[0].start!=null&&c.keys)?`<div class="stat clock fin"><small>Time remaining · finish ${fmtHMS(c.keys.finish)}</small><b id="cd2" data-target="${c.keys.finish}" data-as="${run?run.start:''}" data-dk="${inn.drinksAt||''}" data-ps="${c.susp?c.susp.from:''}">–</b><button type="button" class="tchkb" data-act="tchk" data-a="${i}">⏱ Check against official timer</button></div>`:'';
+  const fin=(!done&&inn.overs[0].start!=null&&c.keys)?`<div class="stat clock fin"><small>Time remaining · finish ${fmtHMS(c.keys.finish)}</small><b id="cd2" data-target="${c.keys.finish}" data-as="${run&&run.start<=c.keys.finish?run.start:''}" data-dk="${inn.drinksAt||''}" data-ps="${c.susp?c.susp.from:''}">–</b><button type="button" class="tchkb" data-act="tchk" data-a="${i}">⏱ Check against official timer</button></div>`:'';
   const dls=i===1?dlsState():null;
   const scoreNow=`<div class="stat tgtbox scorebig"><small>Score${c.anyBall?' · '+innPos(i).ob+' ov':''}</small><b>${c.R}/${c.wk}</b>${+inn.adj?`<small>incl. ${+inn.adj>0?'+':''}${+inn.adj} adj.</small>`:''}</div>`;
   const RUNS=S.settings.runs!==false, s1Box=(RUNS&&c.anyBall)?scoreNow:`<label class="stat scorebox"><small>1st innings score</small><input type="number" inputmode="numeric" min="0" max="400" data-p="m.dlsS1" data-k="num" value="${M.dlsS1==null?'':M.dlsS1}" placeholder="runs"></label>`;
@@ -2064,7 +2086,7 @@ function onField(el){
     case 'plist': v=el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean); break;
     default: v=el.value;
   }
-  if(k==='dur'&&v==null&&/perOver|brk|fullFinish|redExtra/.test(p)) v=p.startsWith('s.bbl.')?BBL_DEF[p.slice(6)]:p.startsWith('s.')?defaultSettings()[p.slice(2)]:(/brk$/.test(p)?CS().brk:CS().perOver);
+  if(k==='dur'&&v==null&&/perOver|brk/.test(p)&&p.startsWith('m.')) v=/brk$/.test(p)?CS().brk:CS().perOver;
   { const mn=p.match(/^m\.inn\.(\d)\.allow\.(\d+)\.min$/); if(mn){ const a=M.inn[+mn[1]].allow[+mn[2]]; if(a&&a.start==null&&a.at==null&&v!=null) a.at=nowSec(); } }
   setPath(p,v); if(p==='s.skin'||p==='s.teamCol') applyTheme();
   const am=p.match(/^m\.inn\.(\d)\.arReason$/);
@@ -2076,7 +2098,7 @@ function onField(el){
   else if(/^m\.inn\.\d\.fp$/.test(p)) rerender=false;
   if(p==='m.venue') S.settings.lastVenue=v||'';
   if(p==='m.comp'){ const cs=csFor(v); S.settings.lastComp=v; M.inn.forEach(inn=>{ if(inn.overs[0].start==null) inn.perOver=cs.perOver; }); if(M.inn[1].overs[0].start==null) M.brk=cs.brk; PCD=null; if(UI.pc) UI.pc.page=null; save(); applyTheme(); render(); toast(COMPS[compKey()].label+' rules loaded'); return; }
-  if(p==='m.brk'||p==='s.brk') { $$('[data-p="m.brk"]').forEach(e=>{ if(e!==el) e.value=fmtD(M.brk); }); }
+  if(p==='m.brk') { $$('[data-p="m.brk"]').forEach(e=>{ if(e!==el) e.value=fmtD(M.brk); }); }
   if(/^s\.(big|lefty|runs)$/.test(p)) rerender=true;
   if(p==='s.sound'&&v) beep(1,880,.12);
   save();
@@ -2231,11 +2253,15 @@ function actCore(a,x,y){
         toast('Play resumed – '+fmtD(dur(r))+' lost'+(r.applied!=null?' · '+r.applied+' overs already applied':'')+(r.plan!=null&&minB(Math.min(r.plan,r.to),Math.max(r.plan,r.to))>=1?' · umpires\' restart was '+fmtHM(r.plan):'')); break; }
     case 'rev-useact': { snap(); const r=(M.rev[x]||[])[+y]; if(r){ r.plan=null; r.applied=null; } save(); render(); toast('Using the actual resume time – re-apply the overs if they changed'); break; }
     case 'gwl-x': M.inn[+x].gwlPrompt=null; save(); render(); break;
+    case 'inn-end': { const i=+x, k=+y, inn=M.inn[i]; if(!(k>=1&&k<IN(i))||inn.overs[k-1].finish==null) break; snap(); inn.endOver=k;
+        const nx=inn.overs[k]; if(nx&&!nx.balls.some(Boolean)){ nx.start=null; nx.finish=null; }   // a next over started by mistake is cleared
+        save(); render(); setTimeout(()=>appSnap('end of innings '+(i+1)),50); toast('Innings ended after over '+k+' – target reached'); break; }
+    case 'inn-reopen': { snap(); delete M.inn[+x].endOver; save(); render(); toast('Innings reopened'); break; }
     case 'undo': { if(!UNDO.length) break; const m=JSON.parse(UNDO.pop()); S.matches[m.id]=m; M=m; save(); render(); toast('Undone'); break; }
     case 'toggle-ctl': UI.ctl=!UI.ctl; updateComputed(); break;
     case 'over-done': case 'over-end': { const i=+x, c=CC[i], n=c.cur; if(n>IN(i)) break; snap(); const inn=M.inn[i], v=nowSec(), o=inn.overs[n-1];
-        if(o.start==null) o.start=v; o.finish=v; autoDrinks(i,n,false); if(n>=IN(i)) setTimeout(()=>appSnap('end of innings '+(i+1)),50);
-        if(a==='over-done'&&n<IN(i)&&inn.overs[n].start==null){ inn.overs[n].start=v; autoBowler(i,n); }
+        if(o.start==null) o.start=v; o.finish=v; autoDrinks(i,n,false); const allOut=innEndAt(i)>=0; if(n>=IN(i)||allOut) setTimeout(()=>appSnap('end of innings '+(i+1)),50);
+        if(a==='over-done'&&!allOut&&n<IN(i)&&inn.overs[n].start==null){ inn.overs[n].start=v; autoBowler(i,n); }
         save(); updateComputed(); toast('Over '+n+' stamped '+fmtHMS(v)); break; }
     case 'ball': { const i=+x, n=CC[i].cur; if(n>IN(i)) break; const tapAp=y==='AP'; if(tapAp) y='.'; const arr=M.inn[i].overs[n-1].balls, fe=arr.indexOf(''), need=6+arr.filter(b=>isX(b)).length;
         if(fe===-1||fe>=need){ toast('Over has 6 legal balls'); break; }
