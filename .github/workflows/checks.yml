@@ -16,4 +16,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/overrate.test.mjs
+      - run: node --test tests/overrate.test.mjs tests/generic.test.mjs
+      # The generic sheet must be rebuilt whenever the WBBL/BBL sheet changes.
+      - run: python3 -I tools/make_generic.py && git diff --exit-code docs/index.html
