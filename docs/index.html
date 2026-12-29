@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Running Sheet"><meta name="description" content="Offline over-rate running sheet for cricket umpires – any T20 match, any playing conditions.">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Running Sheet"><meta name="description" content="Offline over-rate running sheet for cricket umpires – any T20 match, any playing conditions."><link rel="manifest" href="manifest.webmanifest">
 <title>Over-Rate Running Sheet</title>
 <style>
 :root{
@@ -516,6 +516,7 @@ function save(){
 function init(){
   S = load();
   if(!S || !S.matches){ S={matches:{},order:[],current:null,settings:defaultSettings(),tab:'setup'}; }
+  if(location.protocol==='https:' && 'serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
   S.settings = Object.assign(defaultSettings(), S.settings||{}); Object.assign(S.settings,{skin:'navy',lefty:false,chain:false,autoNext:true});
   if(!S.settings.runsOff1){ S.settings.runs=false; S.settings.runsOff1=1; }   // one-off: start with ball-by-ball runs off (can be turned back on in Settings)
   if(!S.current || !S.matches[S.current]){ const m=newMatch(); S.matches[m.id]=m; S.order.unshift(m.id); S.current=m.id; }

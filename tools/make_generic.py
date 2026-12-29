@@ -682,5 +682,11 @@ rep("  if(!S || !S.matches){ S={matches:{},order:[],current:null,settings:defaul
 
 rx(r"\$\{isBBL\(\)\?' BBL: pick 12 if a team names a Designated Batter[^}]*\}", "")
 
+# web page: manifest + service worker so the hosted page works offline after its first visit
+rep('<meta name="description" content="Offline over-rate running sheet for cricket umpires – any T20 match, any playing conditions.">',
+    '<meta name="description" content="Offline over-rate running sheet for cricket umpires – any T20 match, any playing conditions."><link rel="manifest" href="manifest.webmanifest">')
+rep("  if(!S || !S.matches){ S={matches:{},order:[],current:null,settings:defaultSettings(),tab:'setup'}; }",
+    "  if(!S || !S.matches){ S={matches:{},order:[],current:null,settings:defaultSettings(),tab:'setup'}; }\n  if(location.protocol==='https:' && 'serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }")
+
 open(OUT, 'w', encoding='utf-8').write(t)
 print('ok', len(t))

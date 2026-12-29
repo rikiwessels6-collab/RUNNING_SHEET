@@ -1,0 +1,10 @@
+{
+  "name": "Over-Rate Running Sheet",
+  "short_name": "Running Sheet",
+  "description": "Offline over-rate running sheet for cricket umpires – any T20 match.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0b3d2e"
+}
