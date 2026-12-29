@@ -58,3 +58,9 @@ The API key needs **Admin** access so it can sign the app. `ci/project.yml` turn
 ## Not included in this public copy
 
 The searchable **📖 PCs** reader is empty here: the full text of the 2026-27 WBBL and BBL Playing Conditions is Cricket Australia's document and has been left out of this public repository. Everything else in the sheet, including the competition rules it uses, works as normal.
+
+## Generic running sheet (any T20 match)
+
+`docs/index.html` is a version of the sheet for any match anywhere: a Match setup page for teams, ground, start time, overs and the over-rate rules (ICC men's T20I, ICC women's T20I or Laws-only presets, every figure editable), penalties checked against the MCC Laws of Cricket 2026, and no WBBL/BBL squads, Power Surge, DLS or CA wording. It runs offline in any browser.
+
+It is built from the WBBL/BBL sheet by `python3 -I tools/make_generic.py`; don't edit it by hand. Changes under `docs/` don't start a TestFlight build.
